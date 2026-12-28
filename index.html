@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mes comptes">
+<title>Mes comptes</title>
+<style>
+:root{--c:#5b2be0;--bg:#fff4d6;--card:#fff;--ink:#22144a}
+*{box-sizing:border-box}
+body{margin:0;font-family:ui-rounded,-apple-system,system-ui,sans-serif;background:var(--bg);color:var(--ink);padding:env(safe-area-inset-top) 0 40px}
+body.Jeanne{--c:#e8146f;--bg:#ffe3f0}
+body.Louis{--c:#0a62e8;--bg:#dcf3ff}
+main{max-width:480px;margin:auto;padding:16px}
+h1{font-size:2.2rem;margin:8px 0 20px}
+h2{font-size:1.2rem;margin:24px 0 8px}
+button,input,select{font:inherit;font-size:17px;border-radius:14px;border:2px solid var(--ink);padding:12px;color:var(--ink);background:var(--card)}
+button{font-weight:800;cursor:pointer}
+input{width:100%;margin-bottom:8px}
+.main{background:var(--c);color:#fff;width:100%}
+.who{display:block;width:100%;font-size:1.8rem;padding:30px;margin-bottom:16px;color:#fff;box-shadow:5px 5px 0 var(--ink)}
+.top{display:flex;justify-content:space-between;align-items:center}
+.solde{background:var(--c);color:#fff;border-radius:24px;padding:20px;border:2px solid var(--ink);box-shadow:5px 5px 0 var(--ink)}
+.solde b{display:block;font-size:3rem}
+.card{background:var(--card);border-radius:16px;padding:12px;margin-bottom:8px;border-left:8px solid var(--c)}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.row span{overflow-wrap:anywhere}
+small{opacity:.75}
+.mini{font-size:14px;padding:6px 10px}
+.paye{background:#b8f25a;color:#22144a}
+.tabs{display:flex;gap:8px;margin-bottom:12px}.tabs button{flex:1}.tabs .on{background:var(--c);color:#fff}
+#msg{position:fixed;left:16px;right:16px;bottom:16px;background:var(--ink);color:#fff;padding:14px;border-radius:14px;display:none;text-align:center}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<div id="msg" role="status"></div>
+<script>
+// COLLE ICI L'ADRESSE DE TON APPLICATION WEB (elle finit par /exec)
+const API_URL = "https://script.google.com/macros/s/AKfycbxNaRLTQR8Vz7ayLWzCBRw_ZwuVdbTSa8VeU9zV35sSo2MIN8BcBtSspjsuTX6_lRUG/exec";
+
+let code='';try{code=localStorage.getItem('code')||''}catch(e){}
+const garder=c=>{code=c;try{localStorage.setItem('code',c)}catch(e){}};
+let data={depenses:[],payes:[]}, enfant=null, parent=false, edit=null, busy=false;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const eur=n=>n.toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const jour=m=>m===2?28:29;
+// Période = mois de l'arrêté, ex. "2027-01" va du 30/12 au 29/01
+function periode(s){let [a,m,j]=s.split('-').map(Number);if(j>jour(m)){m++;if(m>12){m=1;a++}}return a+'-'+String(m).padStart(2,'0')}
+const suivante=p=>{let [a,m]=p.split('-').map(Number);m++;if(m>12){m=1;a++}return a+'-'+String(m).padStart(2,'0')};
+const nomP=p=>{const [a,m]=p.split('-').map(Number);return jour(m)+' '+new Date(a,m-1,1).toLocaleDateString('fr-FR',{month:'long',year:'numeric'})};
+const liste=(e,p)=>data.depenses.filter(d=>d.enfant===e&&periode(d.date)===p).sort((a,b)=>b.date.localeCompare(a.date));
+
+const cts=l=>l.reduce((s,d)=>s+Math.round(d.montant*100),0);
+const attente=l=>l.filter(d=>d.type!=='recette'&&d.statut==='attente').length;
+function bilan(e,p){
+  const l=liste(e,p);
+  const dep=cts(l.filter(d=>d.type!=='recette'&&d.statut==='ok')), rec=cts(l.filter(d=>d.type==='recette'));
+  // Positif : l'enfant doit aux parents. Négatif : les parents doivent à l'enfant.
+  const solde=((e==='Louis'?-(dep+1500):16000-dep)-rec)/100;
+  const texte=solde>0?(parent?e+' te doit':'Tu dois aux parents'):solde<0?(parent?'Tu dois à '+e:'Les parents te doivent'):'Vous êtes quittes';
+  const detail=(e==='Louis'?eur(dep/100)+' pris en charge + 15 € d’argent de poche':'200 € - 40 € - '+eur(dep/100)+' pris en charge')+(rec?(e==='Louis'?' + ':' - ')+eur(rec/100)+' de cadeaux':'');
+  const n=attente(l);
+  return {texte,detail:detail+(n?'<br><b style="font-size:1rem">'+n+' en attente de réponse (non comptée'+(n>1?'s':'')+')</b>':''),montant:Math.abs(solde),n};
+}
+
+async function api(body){
+  if(!API_URL)throw new Error('Adresse du Google Sheet manquante dans index.html');
+  const r=await fetch(API_URL,{method:'POST',body:JSON.stringify({...(body||{action:'lire'}),code})});
+  const j=await r.json();
+  if(j.erreur){if(j.erreur==='Code incorrect'){garder('');data={depenses:[],payes:[]};verrou()}throw new Error(j.erreur)}
+  data=j;
+}
+function msg(t){const m=$('#msg');m.textContent=t;m.style.display=t?'block':'none'}
+async function run(body,ok){
+  if(busy)return false;busy=true;msg(body?'Enregistrement…':'Chargement…');
+  try{await api(body);msg(ok||'');if(ok)setTimeout(()=>msg(''),1800);return true}
+  catch(e){msg('Échec : '+e.message+'. Réessaie.');setTimeout(()=>msg(''),5000);return false}
+  finally{busy=false}
+}
+
+function verrou(){
+  enfant=null;parent=false;edit=null;document.body.className='';
+  $('#app').innerHTML=`<h1>Code familial</h1><form id="fc">
+  <input name="code" type="password" inputmode="numeric" autocomplete="off" aria-label="Code" required>
+  <button class="main">Entrer</button></form>`;
+}
+
+function accueil(){
+  enfant=null;parent=false;edit=null;document.body.className='';
+  $('#app').innerHTML=`<h1>Qui es-tu ?</h1>
+  <button class="who" style="background:#e8146f" data-go="Jeanne">Jeanne</button>
+  <button class="who" style="background:#0a62e8" data-go="Louis">Louis</button>
+  <button class="main" data-go="parents">Accès parents</button>`;
+}
+
+function vue(){
+  document.body.className=enfant;
+  const now=periode(iso(new Date())), b=bilan(enfant,now), d=data.depenses.find(x=>x.id===edit);
+  const dates=data.depenses.filter(x=>x.enfant===enfant).map(x=>periode(x.date)).sort();
+  let anciens=[];for(let p=dates[0]||now;p<now;p=suivante(p))anciens.unshift(p);
+  const etats={attente:'⏳ En attente',ok:'✅ Prise en charge',non:'❌ Refusée'};
+  const ligne=x=>{const r=x.type==='recette';return `<div class="card"><div class="row"><span><b>${esc(x.motif)}</b><br><small>${x.date.split('-').reverse().join('/')}</small></span>
+    <span style="text-align:right;white-space:nowrap"><b>${r?'+ ':''}${eur(x.montant)}</b><br>
+    ${r&&!parent?'':`<button class="mini" data-edit="${esc(x.id)}">Modifier</button> <button class="mini" data-del="${esc(x.id)}" aria-label="Supprimer">✕</button>`}</span></div>
+    <small>${r?'🎁 Cadeau':etats[x.statut]}</small>
+    ${parent&&!r?`<div class="tabs" style="margin:8px 0 0"><button class="mini ${x.statut==='ok'?'paye':''}" data-ok="${esc(x.id)}">Accepter</button><button class="mini ${x.statut==='non'?'on':''}" data-non="${esc(x.id)}">Refuser</button></div>`:''}</div>`};
+  $('#app').innerHTML=`<div class="top"><h1>${parent?'Parents':'Salut '+enfant}</h1><button data-go="home">Quitter</button></div>
+  ${parent?`<div class="tabs">${['Jeanne','Louis'].map(n=>`<button class="${n===enfant?'on':''}" data-tab="${n}">${n}${(a=>a?' ⏳'+a:'')(attente(data.depenses.filter(x=>x.enfant===n)))}</button>`).join('')}</div>`:''}
+  <div class="solde">${b.texte}<b>${eur(b.montant)}</b>${b.detail}<br><small>Provisoire, arrêté le ${nomP(now)}</small></div>
+  <h2>${d?'Modifier':'Nouvelle saisie'}</h2>
+  <form id="f">
+    ${parent?`<select name="type" style="width:100%;margin-bottom:8px"><option value="depense">Dépense</option><option value="recette" ${d&&d.type==='recette'?'selected':''}>Cadeau (s’ajoute à ce que tu dois)</option></select>`:'<input type="hidden" name="type" value="depense">'}
+    <input name="motif" placeholder="Motif (ciné, resto…)" maxlength="80" required value="${d?esc(d.motif):''}">
+    <input name="montant" inputmode="decimal" placeholder="Montant en €" required value="${d?String(d.montant).replace('.',','):''}">
+    <input name="date" type="date" required max="${iso(new Date())}" value="${d?d.date:iso(new Date())}">
+    <button class="main">${d?'Enregistrer':'Ajouter'}</button>
+  </form>
+  ${d?'<button data-cancel style="width:100%;margin-top:8px">Annuler</button>':''}
+  <h2>Ce mois-ci</h2>
+  ${liste(enfant,now).map(ligne).join('')||'<p>Rien pour l’instant. Ajoute une dépense ci-dessus.</p>'}
+  ${anciens.length?'<h2>Mois passés</h2>':''}
+  ${anciens.map(p=>{const h=bilan(enfant,p), ok=data.payes.includes(enfant+'|'+p);
+    return `<div class="card"><div class="row"><span><b>${nomP(p)}</b><br>${h.texte} <b>${eur(h.montant)}</b></span>
+    ${parent?`<button class="mini ${ok?'paye':''}" data-pay="${p}">${ok?'Payé ✓':'À payer'}</button>`:`<span class="mini ${ok?'paye':''}">${ok?'Payé ✓':'À payer'}</span>`}</div>
+    <details><summary>Voir le détail${h.n?' (⏳ '+h.n+')':''}</summary>${liste(enfant,p).map(ligne).join('')||'<p>Aucune</p>'}</details></div>`}).join('')}`;
+}
+
+document.addEventListener('click',async ev=>{
+  const t=ev.target.closest('button');if(!t||busy)return;const s=t.dataset;
+  if(s.go==='home')return accueil();
+  if(s.go){parent=s.go==='parents';enfant=parent?'Jeanne':s.go;vue();if(await run()&&enfant)vue();return}
+  if(s.tab){enfant=s.tab;edit=null;vue()}
+  if(s.edit){edit=s.edit;vue();$('#f').scrollIntoView({behavior:'smooth'})}
+  if('cancel' in s){edit=null;vue()}
+  if(s.del&&confirm('Supprimer cette dépense ?')&&await run({action:'suppr',id:s.del},'Supprimée')){edit=null;if(enfant)vue()}
+  const rep=s.ok||s.non;
+  if(rep&&await run({action:'statut',id:rep,statut:s.ok?'ok':'non'})&&enfant)vue();
+  if(s.pay){const k=enfant+'|'+s.pay;if(await run({action:'paye',cle:k,paye:!data.payes.includes(k)})&&enfant)vue()}
+});
+document.addEventListener('submit',async ev=>{
+  ev.preventDefault();const v=Object.fromEntries(new FormData(ev.target));
+  if(ev.target.id==='fc'){code=v.code.trim();if(await run()){garder(code);accueil()}return}
+  const montant=Math.round(parseFloat(v.montant.replace(/\s|€/g,'').replace(',','.'))*100)/100;
+  if(!(montant>0)){msg('Indique un montant, par exemple 12,50');setTimeout(()=>msg(''),3000);return}
+  const id=edit||Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+  if(await run({action:'enregistrer',id,enfant,date:v.date,type:v.type,parent,motif:v.motif.trim(),montant},'Enregistré ✓')){edit=null;if(enfant)vue()}
+});
+// Recharge les données quand on revient sur l'appli
+document.addEventListener('visibilitychange',async()=>{if(!document.hidden&&enfant&&!edit&&!(document.activeElement.tagName==='INPUT')&&await run()&&enfant)vue()});
+code?accueil():verrou();
+</script>
+</body>
+</html>
