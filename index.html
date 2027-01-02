@@ -58,12 +58,15 @@ const cts=l=>l.reduce((s,d)=>s+Math.round(d.montant*100),0);
 const attente=l=>l.filter(d=>d.type!=='recette'&&d.statut==='attente').length;
 function bilan(e,p){
   const l=liste(e,p);
-  const dep=cts(l.filter(d=>d.type!=='recette'&&d.statut==='ok'&&d.payeur!=='parents')), rec=cts(l.filter(d=>d.type==='recette'));
-  const ref=cts(l.filter(d=>d.type!=='recette'&&d.statut==='non'&&d.payeur==='parents'));
+  // Part prise en charge par les parents sur chaque dépense
+  const pris=d=>d.statut==='ok'?d.montant:d.statut==='part'?Math.min(d.pris,d.montant):0;
+  const som=(qui,f)=>l.filter(d=>d.type!=='recette'&&(d.payeur==='parents')===qui).reduce((t,d)=>t+Math.round(f(d)*100),0);
+  const dep=som(false,pris), rec=cts(l.filter(d=>d.type==='recette'));
+  const ref=som(true,d=>d.statut==='non'||d.statut==='part'?d.montant-pris(d):0);
   // Positif : l'enfant doit aux parents. Négatif : les parents doivent à l'enfant.
   const solde=((e==='Louis'?-(dep+1500):16000-dep)-rec+ref)/100;
   const texte=solde>0?(parent?e+' te doit':'Tu dois aux parents'):solde<0?(parent?'Tu dois à '+e:'Les parents te doivent'):'Vous êtes quittes';
-  const detail=(e==='Louis'?eur(dep/100)+' pris en charge + 15 € d’argent de poche':'200 € - 40 € - '+eur(dep/100)+' pris en charge')+(rec?(e==='Louis'?' + ':' - ')+eur(rec/100)+' de cadeaux':'')+(ref?(e==='Louis'?' - ':' + ')+eur(ref/100)+' refusés':'');
+  const detail=(e==='Louis'?eur(dep/100)+' pris en charge + 15 € d’argent de poche':'200 € - 40 € - '+eur(dep/100)+' pris en charge')+(rec?(e==='Louis'?' + ':' - ')+eur(rec/100)+' de cadeaux':'')+(ref?(e==='Louis'?' - ':' + ')+eur(ref/100)+' non pris en charge':'');
   const n=attente(l);
   return {texte,detail:detail+(n?'<br><b style="font-size:1rem">'+n+' en attente de réponse (non comptée'+(n>1?'s':'')+')</b>':''),montant:Math.abs(solde),n};
 }
@@ -107,8 +110,8 @@ function vue(){
   const ligne=x=>{const r=x.type==='recette';return `<div class="card"><div class="row"><span><b>${esc(x.motif)}</b><br><small>${x.date.split('-').reverse().join('/')}</small></span>
     <span style="text-align:right;white-space:nowrap"><b>${r?'+ ':x.statut==='non'&&x.payeur==='parents'?'- ':''}${eur(x.montant)}</b><br>
     ${r&&!parent?'':`<button class="mini" data-edit="${esc(x.id)}">Modifier</button> <button class="mini" data-del="${esc(x.id)}" aria-label="Supprimer">✕</button>`}</span></div>
-    <small>${r?'🎁 Cadeau':etats[x.statut]+' · payé par '+(x.payeur==='parents'?'les parents':x.enfant)}</small>
-    ${parent&&!r?`<div class="tabs" style="margin:8px 0 0"><button class="mini ${x.statut==='ok'?'paye':''}" data-ok="${esc(x.id)}">Accepter</button><button class="mini ${x.statut==='non'?'on':''}" data-non="${esc(x.id)}">Refuser</button></div>`:''}</div>`};
+    <small>${r?'🎁 Cadeau':(x.statut==='part'?'➗ Prise en charge : '+eur(Math.min(x.pris,x.montant)):etats[x.statut])+' · payé par '+(x.payeur==='parents'?'les parents':x.enfant)}</small>
+    ${parent&&!r?`<div class="tabs" style="margin:8px 0 0"><button class="mini ${x.statut==='ok'?'paye':''}" data-ok="${esc(x.id)}">Accepter</button><button class="mini ${x.statut==='part'?'on':''}" data-part="${esc(x.id)}">Partiel</button><button class="mini ${x.statut==='non'?'on':''}" data-non="${esc(x.id)}">Refuser</button></div>`:''}</div>`};
   $('#app').innerHTML=`<div class="top"><h1>${parent?'Parents':'Salut '+enfant}</h1><button data-go="home">Quitter</button></div>
   ${parent?`<div class="tabs">${['Jeanne','Louis'].map(n=>`<button class="${n===enfant?'on':''}" data-tab="${n}">${n}${(a=>a?' ⏳'+a:'')(attente(data.depenses.filter(x=>x.enfant===n)))}</button>`).join('')}</div>`:''}
   <div class="solde">${b.texte}<b>${eur(b.montant)}</b>${b.detail}<br><small>Provisoire, arrêté le ${nomP(now)}</small></div>
@@ -141,6 +144,14 @@ document.addEventListener('click',async ev=>{
   if(s.del&&confirm('Supprimer cette dépense ?')&&await run({action:'suppr',id:s.del},'Supprimée')){edit=null;if(enfant)vue()}
   const rep=s.ok||s.non;
   if(rep&&await run({action:'statut',id:rep,statut:s.ok?'ok':'non'})&&enfant)vue();
+  if(s.part){
+    const x=data.depenses.find(d=>d.id===s.part);
+    const r=prompt('Montant pris en charge sur '+eur(x.montant)+' ?');
+    if(r===null)return;
+    const pris=Math.round(parseFloat(r.replace(/\s|€/g,'').replace(',','.'))*100)/100;
+    if(!(pris>0&&pris<x.montant)){msg('Indique un montant entre 0 et '+eur(x.montant));setTimeout(()=>msg(''),3000);return}
+    if(await run({action:'statut',id:x.id,statut:'part',pris})&&enfant)vue();
+  }
   if(s.pay){const k=enfant+'|'+s.pay;if(await run({action:'paye',cle:k,paye:!data.payes.includes(k)})&&enfant)vue()}
 });
 document.addEventListener('submit',async ev=>{
