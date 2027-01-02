@@ -58,11 +58,12 @@ const cts=l=>l.reduce((s,d)=>s+Math.round(d.montant*100),0);
 const attente=l=>l.filter(d=>d.type!=='recette'&&d.statut==='attente').length;
 function bilan(e,p){
   const l=liste(e,p);
-  const dep=cts(l.filter(d=>d.type!=='recette'&&d.statut==='ok')), rec=cts(l.filter(d=>d.type==='recette'));
+  const dep=cts(l.filter(d=>d.type!=='recette'&&d.statut==='ok'&&d.payeur!=='parents')), rec=cts(l.filter(d=>d.type==='recette'));
+  const ref=cts(l.filter(d=>d.type!=='recette'&&d.statut==='non'&&d.payeur==='parents'));
   // Positif : l'enfant doit aux parents. Négatif : les parents doivent à l'enfant.
-  const solde=((e==='Louis'?-(dep+1500):16000-dep)-rec)/100;
+  const solde=((e==='Louis'?-(dep+1500):16000-dep)-rec+ref)/100;
   const texte=solde>0?(parent?e+' te doit':'Tu dois aux parents'):solde<0?(parent?'Tu dois à '+e:'Les parents te doivent'):'Vous êtes quittes';
-  const detail=(e==='Louis'?eur(dep/100)+' pris en charge + 15 € d’argent de poche':'200 € - 40 € - '+eur(dep/100)+' pris en charge')+(rec?(e==='Louis'?' + ':' - ')+eur(rec/100)+' de cadeaux':'');
+  const detail=(e==='Louis'?eur(dep/100)+' pris en charge + 15 € d’argent de poche':'200 € - 40 € - '+eur(dep/100)+' pris en charge')+(rec?(e==='Louis'?' + ':' - ')+eur(rec/100)+' de cadeaux':'')+(ref?(e==='Louis'?' - ':' + ')+eur(ref/100)+' refusés':'');
   const n=attente(l);
   return {texte,detail:detail+(n?'<br><b style="font-size:1rem">'+n+' en attente de réponse (non comptée'+(n>1?'s':'')+')</b>':''),montant:Math.abs(solde),n};
 }
@@ -104,9 +105,9 @@ function vue(){
   let anciens=[];for(let p=dates[0]||now;p<now;p=suivante(p))anciens.unshift(p);
   const etats={attente:'⏳ En attente',ok:'✅ Prise en charge',non:'❌ Refusée'};
   const ligne=x=>{const r=x.type==='recette';return `<div class="card"><div class="row"><span><b>${esc(x.motif)}</b><br><small>${x.date.split('-').reverse().join('/')}</small></span>
-    <span style="text-align:right;white-space:nowrap"><b>${r?'+ ':''}${eur(x.montant)}</b><br>
+    <span style="text-align:right;white-space:nowrap"><b>${r?'+ ':x.statut==='non'&&x.payeur==='parents'?'- ':''}${eur(x.montant)}</b><br>
     ${r&&!parent?'':`<button class="mini" data-edit="${esc(x.id)}">Modifier</button> <button class="mini" data-del="${esc(x.id)}" aria-label="Supprimer">✕</button>`}</span></div>
-    <small>${r?'🎁 Cadeau':etats[x.statut]}</small>
+    <small>${r?'🎁 Cadeau':etats[x.statut]+' · payé par '+(x.payeur==='parents'?'les parents':x.enfant)}</small>
     ${parent&&!r?`<div class="tabs" style="margin:8px 0 0"><button class="mini ${x.statut==='ok'?'paye':''}" data-ok="${esc(x.id)}">Accepter</button><button class="mini ${x.statut==='non'?'on':''}" data-non="${esc(x.id)}">Refuser</button></div>`:''}</div>`};
   $('#app').innerHTML=`<div class="top"><h1>${parent?'Parents':'Salut '+enfant}</h1><button data-go="home">Quitter</button></div>
   ${parent?`<div class="tabs">${['Jeanne','Louis'].map(n=>`<button class="${n===enfant?'on':''}" data-tab="${n}">${n}${(a=>a?' ⏳'+a:'')(attente(data.depenses.filter(x=>x.enfant===n)))}</button>`).join('')}</div>`:''}
@@ -114,6 +115,7 @@ function vue(){
   <h2>${d?'Modifier':'Nouvelle saisie'}</h2>
   <form id="f">
     ${parent?`<select name="type" style="width:100%;margin-bottom:8px"><option value="depense">Dépense</option><option value="recette" ${d&&d.type==='recette'?'selected':''}>Cadeau (s’ajoute à ce que tu dois)</option></select>`:'<input type="hidden" name="type" value="depense">'}
+    <select name="payeur" aria-label="Qui a payé ?" style="width:100%;margin-bottom:8px"><option value="enfant">Payé par ${enfant}</option><option value="parents" ${d&&d.payeur==='parents'?'selected':''}>Payé par les parents</option></select>
     <input name="motif" placeholder="Motif (ciné, resto…)" maxlength="80" required value="${d?esc(d.motif):''}">
     <input name="montant" inputmode="decimal" placeholder="Montant en €" required value="${d?String(d.montant).replace('.',','):''}">
     <input name="date" type="date" required max="${iso(new Date())}" value="${d?d.date:iso(new Date())}">
@@ -147,7 +149,7 @@ document.addEventListener('submit',async ev=>{
   const montant=Math.round(parseFloat(v.montant.replace(/\s|€/g,'').replace(',','.'))*100)/100;
   if(!(montant>0)){msg('Indique un montant, par exemple 12,50');setTimeout(()=>msg(''),3000);return}
   const id=edit||Date.now().toString(36)+Math.random().toString(36).slice(2,7);
-  if(await run({action:'enregistrer',id,enfant,date:v.date,type:v.type,parent,motif:v.motif.trim(),montant},'Enregistré ✓')){edit=null;if(enfant)vue()}
+  if(await run({action:'enregistrer',id,enfant,date:v.date,type:v.type,payeur:v.payeur,parent,motif:v.motif.trim(),montant},'Enregistré ✓')){edit=null;if(enfant)vue()}
 });
 // Recharge les données quand on revient sur l'appli
 document.addEventListener('visibilitychange',async()=>{if(!document.hidden&&enfant&&!edit&&!(document.activeElement.tagName==='INPUT')&&await run()&&enfant)vue()});
